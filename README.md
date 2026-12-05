@@ -1,5 +1,10 @@
 # Diabetes Risk Prediction System
 
+**Tech stack:** Python · scikit-learn · XGBoost · Ray · DVC · MLflow · FastAPI · Docker Compose · nginx ·
+Prometheus · Grafana · Alertmanager · pytest
+
+*Built as my individual project for the AI Operations course (DA3408).*
+
 A web app that tells you how your diabetes risk looks based on 21 everyday health questions: age, weight,
 blood pressure, how active you are, and so on. It also tells you which changes would bring your risk down the
 most.
@@ -29,6 +34,26 @@ From my run on the CDC Diabetes Health Indicators data (253,680 survey answers);
 | Tests | 74 automated tests, 74 passed ([docs/test_report.md](docs/test_report.md)) |
 | Drift | shifted traffic detected on BMI, PhysActivity, Age (PSI 1.77); alert fires; the model is retrained and can be rolled back |
 | Reproducibility | two full re-runs from the same commit gave identical metrics; every model version is tagged with its Git commit |
+
+## Engineering challenges I solved
+
+These came up when I ran the system end to end on the real data; the full list is in
+[REPORT.md section 12](REPORT.md#12-problems-i-found-and-fixed).
+
+* **Same seed, different scores.** Two runs from the same commit gave different metrics. Ray returned the
+  cleaned rows in a different order each time, so the seeded split picked different people. I now sort the rows
+  into a canonical order before splitting and added a test; repeated runs are identical (test AUC 0.8341).
+* **A real population shift didn't raise a drift alert.** 400 shifted requests were diluted in a window of
+  5,000. A window of the 500 most recent predictions (configurable) catches it: PSI 1.77 on BMI, PhysActivity
+  and Age.
+* **Retraining failed while registering the model.** Under heavy CPU load the single MLflow worker restarted
+  mid-request. Two workers, plus registration that is retried and idempotent (it never creates a duplicate
+  version), fixed it.
+* **The backend couldn't find the model after retraining.** DVC recreates `models/`, and a Docker bind mount
+  keeps pointing at the deleted folder. The model server and backend are restarted after retraining, and the
+  rollback script does this automatically.
+* **Model outage.** When the model server goes down, users get a friendly HTTP 503 instead of a crash, and a
+  `ModelServerDown` alert fires (tested live).
 
 ## Screenshots
 
@@ -60,6 +85,7 @@ All 19 screenshots (app, pipeline console, Grafana, Prometheus, MLflow) are in [
 ├── README.md                     you are here: what it is, how to run it
 ├── REPORT.md                     project report: design, results, problems fixed, rubric coverage
 ├── AI_DISCLOSURE.md              how I used AI tools
+├── LICENSE                       MIT licence
 │
 ├── docs/                         the mandatory documents
 │   ├── architecture.md           architecture diagram + what each block does + deployment table
@@ -291,3 +317,8 @@ dvc repro                  # or re-run; unchanged stages are skipped
 | Training runs log to a local `mlflow.db` instead of the server | `MLFLOW_TRACKING_URI` is not set in this terminal: `export MLFLOW_TRACKING_URI=http://localhost:5000` |
 | Prometheus/Grafana "permission denied" on a VirtualBox shared folder | mount the share with `dmode=777,fmode=777` (step 1) |
 | Desktop freezes during training | not enough RAM: close the browser and other programs while `dvc repro` runs |
+
+## License
+
+MIT; see [LICENSE](LICENSE). The CDC Diabetes Health Indicators data comes from the UCI Machine Learning
+Repository (dataset 891) and keeps its own licence.
